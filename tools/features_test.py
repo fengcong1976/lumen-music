@@ -1102,6 +1102,38 @@ def main() -> int:
     window.select_view(window.VIEW_ALL)
     wait(200)
 
+    # 7.12 切歌后正在播放的行要自动滚进可视区
+    extra = [
+        Track(path=f"D:/probe/reveal{i:03d}.wav", title=f"滚动测试 {i:03d}",
+              artist="测试歌手", album="滚动专辑", duration=10)
+        for i in range(60)
+    ]
+    for track in extra:
+        library.tracks[track.path] = track
+    window.select_view(window.VIEW_ALL)
+    window.table.scrollToTop()
+    wait(200)
+
+    def reveal_visible(track: Track) -> bool:
+        source_row = window.model.row_of(track.path)
+        index = window.proxy.mapFromSource(window.model.index(source_row, 0))
+        return index.isValid() and window.table.viewport().rect().contains(
+            window.table.visualRect(index)
+        )
+
+    check(not reveal_visible(extra[-1]), "回归：列表末尾初始不在可视区")
+    window._on_track_changed(extra[-1])
+    wait(200)
+    check(reveal_visible(extra[-1]), "回归：自动切到末尾歌曲时滚进可视区")
+    window._on_track_changed(extra[0])
+    wait(200)
+    check(reveal_visible(extra[0]), "回归：切回首曲时滚回顶部")
+
+    for track in extra:
+        library.tracks.pop(track.path, None)
+    window.select_view(window.VIEW_ALL)
+    wait(200)
+
     # ================================================ 收尾
     window.grab().save(str(ROOT / "docs" / "preview_features.png"))
     window._tray_enabled = False

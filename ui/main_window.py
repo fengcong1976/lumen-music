@@ -1141,11 +1141,24 @@ class MainWindow(QMainWindow):
             return
         self.player.play_queue(tracks, 0)
 
+    def _reveal_current(self, track: Track) -> None:
+        """把正在播放的行滚进可视区；已经在屏幕上就不动。"""
+        source_row = self.model.row_of(track.path)
+        if source_row < 0:
+            return
+        index = self.proxy.mapFromSource(self.model.index(source_row, 0))
+        if not index.isValid():
+            return
+        if self.table.viewport().rect().contains(self.table.visualRect(index)):
+            return
+        self.table.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
+
     def _on_track_changed(self, track) -> None:
         if track is None:
             return
         self._current = track
         self.model.set_current(track.path)
+        self._reveal_current(track)
 
         metrics = QFontMetrics(self.track_title.font())
         self.track_title.setText(

@@ -5,4 +5,4 @@
 """
 from __future__ import annotations
 
-VERSION = "1.6"
+VERSION = "1.7"
