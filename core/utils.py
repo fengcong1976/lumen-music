@@ -4,6 +4,12 @@ from __future__ import annotations
 import re
 
 _NUMBER = re.compile(r"(\d+)")
+_CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def has_cjk(text: str) -> bool:
+    """文本里是否含汉字（用来区分中文歌与外文歌）。"""
+    return bool(text) and bool(_CJK.search(str(text)))
 
 
 def natural_key(text: str) -> list:

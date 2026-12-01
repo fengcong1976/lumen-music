@@ -939,6 +939,71 @@ def main() -> int:
     wait(150)
     check(not window.btn_save_search.isVisibleTo(window), "回归：清空搜索后按钮隐藏")
 
+    # 7.8.2 范围筛选：一级中文/外文 + 二级标题 / 艺术家 / 专辑勾选
+    scope_tracks = [
+        Track(path="D:/probe/scope1.wav", title="夜曲", artist="周杰伦",
+              album="十一月的萧邦", duration=10),
+        Track(path="D:/probe/scope2.wav", title="晴天", artist="周杰伦",
+              album="叶惠美", duration=10),
+        Track(path="D:/probe/scope3.wav", title="Hello", artist="Adele",
+              album="25", duration=10),
+        Track(path="D:/probe/scope4.wav", title="Faded", artist="Alan Walker",
+              album="Different World", duration=10),
+    ]
+    scope_model = SongModel(library)
+    scope_model.set_tracks(scope_tracks)
+    scope_proxy = TrackFilterProxy()
+    scope_proxy.setSourceModel(scope_model)
+
+    def scope_titles() -> list[str]:
+        return [
+            scope_model.track_at(
+                scope_proxy.mapToSource(scope_proxy.index(row, 0)).row()
+            ).title
+            for row in range(scope_proxy.rowCount())
+        ]
+
+    scope_proxy.set_scope(TrackFilterProxy.LANG_CHINESE)
+    check(scope_titles() == ["夜曲", "晴天"], f"回归：中文筛选 {scope_titles()}")
+    scope_proxy.set_scope(TrackFilterProxy.LANG_FOREIGN)
+    check(scope_titles() == ["Hello", "Faded"], f"回归：外文筛选 {scope_titles()}")
+    scope_proxy.set_scope(TrackFilterProxy.LANG_ALL, titles={"Hello"})
+    check(scope_titles() == ["Hello"], "回归：按标题勾选生效")
+    scope_proxy.set_scope(TrackFilterProxy.LANG_ALL, artists={"周杰伦"}, albums={"叶惠美"})
+    check(scope_titles() == ["晴天"], "回归：艺术家与专辑同时生效")
+    scope_proxy.set_scope(TrackFilterProxy.LANG_ALL)
+    check(scope_proxy.rowCount() == 4 and not scope_proxy.scope_active,
+          "回归：一项不勾等于全部")
+    scope_proxy.set_scope(TrackFilterProxy.LANG_CHINESE)
+    scope_proxy.set_query("Adele")
+    check(scope_proxy.rowCount() == 0, "回归：搜索与筛选叠加")
+
+    # 面板与主窗口接线：勾选后表格、播放范围、标题栏同步
+    window.select_view(window.VIEW_ALL)
+    wait(120)
+    check(window.btn_filter.isVisibleTo(window), "回归：全部歌曲显示「筛选」按钮")
+    window.filter_panel.set_tracks(window.library.all_tracks())
+    first_title = window.filter_panel.col_title.list.item(0).text()
+    expected = sum(1 for t in window.library.all_tracks() if t.title == first_title)
+    window.filter_panel.col_title.list.item(0).setCheckState(Qt.CheckState.Checked)
+    wait(150)
+    check(window.proxy.rowCount() == expected,
+          f"回归：勾选标题后只剩 {window.proxy.rowCount()} 首")
+    check(len(window._visible_tracks()) == expected, "回归：播放范围跟随筛选结果")
+    check("筛选后" in window.view_sub.text(),
+          f"回归：标题栏提示已筛选（{window.view_sub.text()}）")
+    window.select_view(window.VIEW_RECENT)
+    wait(150)
+    check(window.proxy.rowCount() == len(window.library.tracks),
+          "回归：切到其它视图不套用筛选")
+    check(not window.btn_filter.isVisibleTo(window), "回归：其它视图隐藏筛选按钮")
+    window.select_view(window.VIEW_ALL)
+    wait(150)
+    check(window.proxy.rowCount() == expected, "回归：回到全部歌曲恢复筛选")
+    window.filter_panel.btn_reset.click()
+    wait(150)
+    check(window.proxy.rowCount() == len(window.library.tracks), "回归：重置后恢复全部歌曲")
+
     # 7.9 手动滚动歌词后停手自动回中；纯文本歌词可滚动
     scroll_view = LyricsView()
     scroll_view.resize(360, 400)

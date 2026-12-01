@@ -5,7 +5,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyMod
 from PySide6.QtGui import QColor, QFont
 
 from core.metadata import Track
-from core.utils import fmt_duration
+from core.utils import fmt_duration, has_cjk
 
 from .icons import make_icon
 from .theme import ACCENT, MUTED
@@ -271,7 +271,16 @@ class SongModel(QAbstractTableModel):
 
 
 class TrackFilterProxy(QSortFilterProxyModel):
-    """多关键字（空格分隔）匹配歌名 / 艺术家 / 专辑。"""
+    """搜索关键字 + 范围筛选（语种 / 标题 / 艺术家 / 专辑）。
+
+    - 关键字：空格分隔，全部命中才算（歌名 / 艺术家 / 专辑 / 文件名）
+    - 语种：全部 / 中文 / 外文（标题或艺术家含汉字即算中文）
+    - 三组勾选：组内多选取并集，组间取交集；某组一项不勾表示该组不限
+    """
+
+    LANG_ALL = 0
+    LANG_CHINESE = 1
+    LANG_FOREIGN = 2
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -282,6 +291,10 @@ class TrackFilterProxy(QSortFilterProxyModel):
         except AttributeError:
             pass
         self._tokens: list[str] = []
+        self._language = self.LANG_ALL
+        self._titles: set[str] = set()
+        self._artists: set[str] = set()
+        self._albums: set[str] = set()
 
     def set_query(self, text: str) -> None:
         tokens = [t for t in (text or "").lower().split() if t]
@@ -290,12 +303,58 @@ class TrackFilterProxy(QSortFilterProxyModel):
         self._tokens = tokens
         self.invalidateFilter()
 
+    def set_scope(self, language: int = LANG_ALL, titles=None,
+                  artists=None, albums=None) -> None:
+        """设置范围筛选；传空集合表示该组不限。"""
+        if language not in (self.LANG_ALL, self.LANG_CHINESE, self.LANG_FOREIGN):
+            language = self.LANG_ALL
+        titles = {value for value in (titles or ()) if value}
+        artists = {value for value in (artists or ()) if value}
+        albums = {value for value in (albums or ()) if value}
+        if (
+            language == self._language
+            and titles == self._titles
+            and artists == self._artists
+            and albums == self._albums
+        ):
+            return
+        self._language = language
+        self._titles = titles
+        self._artists = artists
+        self._albums = albums
+        self.invalidateFilter()
+
+    def clear_scope(self) -> None:
+        self.set_scope(self.LANG_ALL)
+
+    @property
+    def scope_active(self) -> bool:
+        return bool(self._language or self._titles or self._artists or self._albums)
+
+    @staticmethod
+    def is_chinese(track) -> bool:
+        return has_cjk(track.title) or has_cjk(track.artist)
+
     def filterAcceptsRow(self, source_row: int, source_parent: QModelIndex) -> bool:
-        if not self._tokens:
+        if not (self._tokens or self.scope_active):
             return True
         model = self.sourceModel()
         track = model.track_at(source_row) if model else None
         if track is None:
             return False
+
+        if self._language != self.LANG_ALL:
+            chinese = self.is_chinese(track)
+            if (self._language == self.LANG_CHINESE) != chinese:
+                return False
+        if self._titles and track.title not in self._titles:
+            return False
+        if self._artists and track.artist not in self._artists:
+            return False
+        if self._albums and track.album not in self._albums:
+            return False
+
+        if not self._tokens:
+            return True
         haystack = f"{track.title} {track.artist} {track.album} {track.stem}".lower()
         return all(token in haystack for token in self._tokens)

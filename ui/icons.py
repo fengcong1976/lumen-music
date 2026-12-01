@@ -182,6 +182,20 @@ def _draw(p: QPainter, name: str, color: str) -> None:
         p.drawEllipse(QRectF(4.6, 4.6, 11.2, 11.2))
         p.drawLine(QPointF(15.4, 15.4), QPointF(20.0, 20.0))
 
+    elif name == "filter":
+        # 漏斗：上宽下窄的筛选
+        p.setPen(_pen(color, 1.8))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        path = QPainterPath()
+        path.moveTo(3.8, 5.4)
+        path.lineTo(20.2, 5.4)
+        path.lineTo(13.6, 13.2)
+        path.lineTo(13.6, 19.2)
+        path.lineTo(10.4, 17.0)
+        path.lineTo(10.4, 13.2)
+        path.closeSubpath()
+        p.drawPath(path)
+
     elif name == "plus":
         p.setPen(_pen(color, 2.0))
         p.drawLine(QPointF(12.0, 5.6), QPointF(12.0, 18.4))

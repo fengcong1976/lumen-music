@@ -234,6 +234,87 @@ QCheckBox {{
 }}
 QCheckBox:disabled {{ color: #B7BCCB; }}
 
+QPushButton#GhostButton[active="true"] {{
+    background: {ACCENT_SOFT};
+    border: 1px solid #B9C2FB;
+    color: {ACCENT};
+    font-weight: 600;
+}}
+
+QFrame#FilterPanel {{
+    background: {CARD};
+    border: 1px solid #E3E7F1;
+    border-radius: 14px;
+}}
+QLabel#FilterTitle {{
+    font-size: 15px;
+    font-weight: 700;
+    color: #14171F;
+}}
+QLabel#FilterSub {{
+    font-size: 11px;
+    color: {MUTED};
+}}
+QLabel#FilterRowLabel {{
+    font-size: 12px;
+    font-weight: 600;
+    color: #4C5266;
+}}
+QPushButton#ChipButton {{
+    background: #F5F6FB;
+    border: 1px solid #E6E9F2;
+    border-radius: 14px;
+    padding: 0 14px;
+    color: #4C5266;
+    font-size: 12px;
+}}
+QPushButton#ChipButton:hover {{
+    border: 1px solid #C9D0E8;
+    color: #14171F;
+}}
+QPushButton#ChipButton:checked {{
+    background: {ACCENT_SOFT};
+    border: 1px solid #B9C2FB;
+    color: {ACCENT};
+    font-weight: 600;
+}}
+QFrame#FilterCard {{
+    background: #FBFBFE;
+    border: 1px solid #EFF1F7;
+    border-radius: 10px;
+}}
+QLabel#FilterColumnTitle {{
+    font-size: 12px;
+    font-weight: 600;
+    color: #2A2E3A;
+}}
+QLabel#FilterCount {{
+    font-size: 11px;
+    color: {MUTED};
+}}
+QLineEdit#FilterSearch {{
+    background: {CARD};
+    border: 1px solid #E6E9F2;
+    border-radius: 7px;
+    padding: 0 8px;
+    min-height: 26px;
+    font-size: 11px;
+    color: {TEXT};
+}}
+QLineEdit#FilterSearch:focus {{ border: 1px solid #B9C2FB; }}
+QListWidget#FilterList {{
+    background: transparent;
+    border: none;
+    outline: 0;
+    font-size: 12px;
+}}
+QListWidget#FilterList::item {{
+    padding: 3px 4px;
+    border-radius: 6px;
+    color: #3A3F4D;
+}}
+QListWidget#FilterList::item:hover {{ background: {HOVER}; }}
+
 QDialog#EqualizerDialog {{
     background: {BG};
     border: 1px solid #E3E7F1;

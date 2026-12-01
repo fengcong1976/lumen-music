@@ -8,6 +8,7 @@
     "is_published": true,
     "icon": "assets/auto/icon.png",
     "screenshots": [
+      "assets/auto/shot-filter.png",
       "assets/auto/shot-eq.png",
       "assets/auto/shot-57238b-1.png",
       "assets/auto/shot-57238b-2.png",
@@ -34,16 +35,18 @@
       "搜索出结果后可一键「存为歌单」，把当前搜索结果整批保存成播放列表",
       "内置 10 段均衡器：重低音、摇滚、流行、电子等 18 种预设一键切换，也可逐段拖动自定义增益",
       "均衡器开关、预设与自定义曲线会自动记住，下次启动直接生效",
+      "「全部歌曲」支持按范围筛选：一级选中文 / 外文，二级勾选标题、艺术家、专辑，勾选后只显示并播放这批歌",
+      "筛选可逐列搜索、一键清空或整体重置；某组一项不勾表示该组不限，切到其它视图自动放开",
       "记住窗口大小、音量、播放模式等设置；全程离线运行，数据只存本机"
     ],
     "source_url": "https://gitee.com/FC1976/lumen-music",
     "license": "GPL-3.0"
   },
   "version": {
-    "version_number": "1.5",
+    "version_number": "1.6",
     "min_os_version": "Windows 10",
-    "release_notes": "1.4 → 1.5：曲库序号列支持拖动调宽，上千首不再显示成「1...」；更新第三方组件许可声明与开源地址。",
-    "installer": "installer_output/Lumen音乐-Setup-1.5.exe"
+    "release_notes": "1.5 → 1.6：新增歌曲范围筛选。「全部歌曲」右上角点「筛选」打开面板，一级选中文 / 外文，二级按标题、艺术家、专辑勾选（每列可搜索、可清空）；勾选后列表只显示这批歌，「播放全部」和双击播放也只在这批歌里循环，某组一项不勾表示该组不限，点「重置」一键回到全部。",
+    "installer": "installer_output/Lumen音乐-Setup-1.6.exe"
   },
   "guides": [
     "publish_guides/01-安装与首次使用.md",

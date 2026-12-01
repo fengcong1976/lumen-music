@@ -57,6 +57,7 @@ from core.utils import fmt_time, natural_key
 
 from .about_dialog import about_button, show_about
 from .equalizer_dialog import EqualizerDialog
+from .filter_panel import SongFilterPanel
 from .icons import app_icon, make_icon, make_pixmap
 from .lyrics_view import LyricsView
 from .models import SongModel, TrackFilterProxy
@@ -117,6 +118,9 @@ class MainWindow(QMainWindow):
         self._connect()
         self._restore_state()
         self.equalizer_dialog = EqualizerDialog(self.player, self.settings, self)
+        self.filter_panel = SongFilterPanel(self)
+        self.filter_panel.changed.connect(self._apply_filter)
+        self.filter_panel.set_tracks(self.library.all_tracks())
         self._setup_tray()
         self._setup_media_keys()
         self._refresh_playlist_widget()
@@ -312,6 +316,16 @@ class MainWindow(QMainWindow):
         self.btn_play_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_play_all.setFixedHeight(34)
 
+        # 范围筛选：语种 + 标题 / 艺术家 / 专辑勾选（只在「全部歌曲」里出现）
+        self.btn_filter = QPushButton(" 筛选")
+        self.btn_filter.setObjectName("GhostButton")
+        self.btn_filter.setIcon(make_icon("filter", SUB, 14))
+        self.btn_filter.setIconSize(QSize(14, 14))
+        self.btn_filter.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_filter.setFixedHeight(34)
+        self.btn_filter.setToolTip("按中文 / 外文和标题、艺术家、专辑筛选歌曲")
+
+        header.addWidget(self.btn_filter)
         header.addWidget(self.search)
         header.addWidget(self.btn_save_search)
         header.addWidget(self.btn_play_all)
@@ -599,6 +613,7 @@ class MainWindow(QMainWindow):
 
         self.btn_add_folder.clicked.connect(self._choose_folder)
         self.btn_play_all.clicked.connect(self._play_all)
+        self.btn_filter.clicked.connect(self._show_filter_panel)
         self.btn_playlist_add.clicked.connect(lambda: self._create_playlist())
         self.btn_more.clicked.connect(self._show_more_menu)
         self.lyrics.seekRequested.connect(self.player.seek)
@@ -841,8 +856,44 @@ class MainWindow(QMainWindow):
         else:
             self.playlist_list.clearSelection()
 
+        self.filter_panel.hide()
+        self._apply_filter()
+
+    def _show_filter_panel(self) -> None:
+        self.filter_panel.set_tracks(self.library.all_tracks())
+        self.filter_panel.popup_at(self.btn_filter)
+
+    def _apply_filter(self) -> None:
+        """筛选只在「全部歌曲」生效；切到其它视图时自动放开。"""
+        if self._view == self.VIEW_ALL:
+            language, titles, artists, albums = self.filter_panel.selection()
+            self.proxy.set_scope(language, titles, artists, albums)
+        else:
+            self.proxy.clear_scope()
+        self._update_filter_button()
         self._update_header()
         self._sync_stack()
+
+    def _update_filter_button(self) -> None:
+        visible = self._view == self.VIEW_ALL
+        self.btn_filter.setVisible(visible)
+        if not visible:
+            return
+        count = self.filter_panel.active_count()
+        active = count > 0
+        self.btn_filter.setText(f" 筛选 · {count} 项" if active else " 筛选")
+        self.btn_filter.setIcon(make_icon("filter", ACCENT if active else SUB, 14))
+        if active:
+            language = self.filter_panel.language_label()
+            self.btn_filter.setToolTip(
+                f"已筛选 {count} 项（语种：{language}）· 只显示并播放选中的歌曲"
+            )
+        else:
+            self.btn_filter.setToolTip("按中文 / 外文和标题、艺术家、专辑筛选歌曲")
+        if self.btn_filter.property("active") != active:
+            self.btn_filter.setProperty("active", active)
+            self.btn_filter.style().unpolish(self.btn_filter)
+            self.btn_filter.style().polish(self.btn_filter)
 
     def _reload_tracks(self, keep_state: bool = False) -> None:
         tracks = self._ordered_tracks(self._current_tracks())
@@ -903,9 +954,14 @@ class MainWindow(QMainWindow):
 
         count = len(self._current_tracks())
         if self._view == self.VIEW_ALL:
-            self.view_sub.setText(
-                f"{count} 首歌曲 · {len(self.library.folders)} 个文件夹"
-            )
+            if self.filter_panel.active_count():
+                self.view_sub.setText(
+                    f"筛选后 {self.proxy.rowCount()} 首 · 共 {count} 首"
+                )
+            else:
+                self.view_sub.setText(
+                    f"{count} 首歌曲 · {len(self.library.folders)} 个文件夹"
+                )
         elif self._view == self.VIEW_RECENT:
             self.view_sub.setText(f"{count} 首 · 按入库时间排序")
         else:
@@ -924,6 +980,10 @@ class MainWindow(QMainWindow):
         if query:
             self.empty_title.setText("没有找到匹配的歌曲")
             self.empty_sub.setText("换个歌名、艺术家或专辑关键词试试")
+            self.btn_empty_add.setVisible(False)
+        elif self._view == self.VIEW_ALL and self.filter_panel.active_count():
+            self.empty_title.setText("当前筛选范围里没有歌曲")
+            self.empty_sub.setText("调整筛选条件，或点「筛选」里的重置")
             self.btn_empty_add.setVisible(False)
         elif not self.library.tracks:
             self.empty_title.setText("音乐库还是空的")
@@ -965,9 +1025,9 @@ class MainWindow(QMainWindow):
         self._refresh_playlist_widget()
         # 视图没变、只是库内容变了：尽量只刷新有变化的行，
         # 别因为加了一首歌就把滚动位置和已选中的行全清掉。
+        self.filter_panel.set_tracks(self.library.all_tracks())
         self._reload_tracks(keep_state=True)
-        self._update_header()
-        self._sync_stack()
+        self._apply_filter()
 
     def _on_playlist_clicked(self, item: QListWidgetItem) -> None:
         playlist_id = item.data(Qt.ItemDataRole.UserRole)
