@@ -1,9 +1,10 @@
 """全部歌曲的范围筛选面板：语种 + 标题 / 艺术家 / 专辑勾选。"""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
@@ -154,13 +155,14 @@ class SongFilterPanel(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("FilterPanel")
-        self.setWindowFlags(Qt.WindowType.Popup)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setFixedSize(PANEL_WIDTH, PANEL_HEIGHT)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         self._tracks: list = []
         self._language = LANG_ALL
         self._suppress = False
+        self._anchor_rect = QRect()
 
         self._build()
 
@@ -299,16 +301,42 @@ class SongFilterPanel(QFrame):
             self.changed.emit()
 
     def popup_at(self, anchor: QWidget) -> None:
-        """贴着筛选按钮弹出，屏幕边缘自动回退。"""
-        point = anchor.mapToGlobal(QPoint(0, anchor.height() + 6))
-        screen = anchor.screen()
-        x, y = point.x(), point.y()
-        if screen is not None:
-            area = screen.availableGeometry()
-            x = min(max(x, area.left() + 8), area.right() - self.width() - 8)
-            if y + self.height() > area.bottom():
-                y = anchor.mapToGlobal(QPoint(0, 0)).y() - self.height() - 6
-                y = max(y, area.top() + 8)
-        self.move(x, y)
+        """贴在筛选按钮下方展开；作为主窗口子控件，输入框才能正常用中文输入法。"""
+        container = self.parentWidget()
+        if container is None:
+            return
+        point = anchor.mapTo(container, QPoint(0, anchor.height() + 6))
+        max_x = max(8, container.width() - self.width() - 8)
+        max_y = max(8, container.height() - self.height() - 8)
+        self.move(min(max(point.x(), 8), max_x), min(max(point.y(), 8), max_y))
+        self._anchor_rect = QRect(anchor.mapToGlobal(QPoint(0, 0)), anchor.size())
         self.show()
         self.raise_()
+
+    # ---------------------------------------------------------------- 浮层行为
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+        super().hideEvent(event)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        """点面板外面或按 Esc 收起。"""
+        if not self.isVisible():
+            return False
+        if event.type() == QEvent.Type.MouseButtonPress:
+            global_pos = event.globalPosition().toPoint()
+            inside_panel = self.rect().contains(self.mapFromGlobal(global_pos))
+            inside_button = self._anchor_rect.contains(global_pos)
+            if not inside_panel and not inside_button:
+                self.hide()
+        elif event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape:
+            self.hide()
+            return True
+        return False

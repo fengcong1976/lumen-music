@@ -44,10 +44,10 @@
     "license": "GPL-3.0"
   },
   "version": {
-    "version_number": "1.7",
+    "version_number": "1.8",
     "min_os_version": "Windows 10",
-    "release_notes": "1.6 → 1.7：切歌时列表自动定位。手动切上一首/下一首或自动续播时，如果正在播放的歌曲不在可视区，列表会自动滚动到它并居中（已经在屏幕上就不动），当前播放行始终高亮。",
-    "installer": "installer_output/Lumen音乐-Setup-1.7.exe"
+    "release_notes": "1.7 → 1.8：修复筛选面板里打不出中文的问题。筛选面板改为窗口内浮层后，标题、艺术家、专辑三个搜索框都能正常用中文输入法；点面板外面或按 Esc 自动收起，再点一次「筛选」按钮也能关闭。",
+    "installer": "installer_output/Lumen音乐-Setup-1.8.exe"
   },
   "guides": [
     "publish_guides/01-安装与首次使用.md",

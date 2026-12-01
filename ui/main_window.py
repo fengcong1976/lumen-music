@@ -860,6 +860,9 @@ class MainWindow(QMainWindow):
         self._apply_filter()
 
     def _show_filter_panel(self) -> None:
+        if self.filter_panel.isVisible():
+            self.filter_panel.hide()
+            return
         self.filter_panel.set_tracks(self.library.all_tracks())
         self.filter_panel.popup_at(self.btn_filter)
 
