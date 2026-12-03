@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 
 from PySide6.QtCore import (
     QEvent,
@@ -118,14 +119,19 @@ class MainWindow(QMainWindow):
         self._connect()
         self._restore_state()
         self.equalizer_dialog = EqualizerDialog(self.player, self.settings, self)
-        self.filter_panel = SongFilterPanel(self)
+        self.filter_panel = SongFilterPanel(self.settings, self)
         self.filter_panel.changed.connect(self._apply_filter)
-        self.filter_panel.set_tracks(self.library.all_tracks())
         self._setup_tray()
         self._setup_media_keys()
         self._refresh_playlist_widget()
         self.select_view(self.VIEW_ALL)
-        QTimer.singleShot(500, self._auto_scan)
+        # 上次的筛选条件如果已经对不上任何歌（歌被移出曲库），自动放开，别让界面看起来像空了
+        if (self.library.tracks and self.proxy.rowCount() == 0
+                and self.filter_panel.active_count()):
+            self.filter_panel.reset()
+            self._flash("上次的筛选条件已失效，已恢复全部歌曲")
+        # 首次扫描放到窗口显示之后，避免大曲库启动时抢主线程。
+        QTimer.singleShot(1200, self._auto_scan)
 
     # ================================================================ 构建界面
     def _build_ui(self) -> None:
@@ -1576,9 +1582,11 @@ class MainWindow(QMainWindow):
 
     # ================================================================ 音乐库
     def _default_folder(self) -> str:
-        saved = self.settings.value("ui/last_folder", "")
-        if saved and os.path.isdir(str(saved)):
-            return str(saved)
+        # 不要在这里 isdir 校验：网络共享 / 未插入的移动盘 stat 一次可能要等很久，
+        # 而且真连不上时对话框自己会退回默认位置。
+        saved = str(self.settings.value("ui/last_folder", "") or "")
+        if saved:
+            return saved
         music = QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.MusicLocation
         )
@@ -1594,8 +1602,13 @@ class MainWindow(QMainWindow):
         if self.library.add_folder(folder):
             self._flash("正在扫描音乐文件…")
             self.start_scan()
-        else:
+            return
+        known = any(os.path.normcase(f) == os.path.normcase(folder)
+                    for f in self.library.folders)
+        if known:
             self._flash("这个文件夹已经在音乐库中了")
+        else:
+            self._flash("这个文件夹现在打不开（网络盘或移动盘未连接？）")
 
     def _auto_scan(self) -> None:
         folders, extra = self.library.scan_sources()
@@ -1616,6 +1629,7 @@ class MainWindow(QMainWindow):
         worker.finished.connect(self._on_scan_finished)
         worker.finished.connect(worker.deleteLater)
         self._scan_worker = worker
+        self._scan_started = time.time()
         if not quiet:
             self.view_sub.setText("正在扫描音乐文件…")
         worker.start()
@@ -1625,7 +1639,7 @@ class MainWindow(QMainWindow):
             self.view_sub.setText(f"扫描中 {done}/{total} · {name}")
 
     def _on_scan_done(self, tracks: list) -> None:
-        count = self.library.apply_scan(tracks)
+        count = self.library.apply_scan(tracks, getattr(self, "_scan_started", None))
         # 拖拽播放触发的后台补扫不要盖掉「正在播放…」的提示
         if not self._flash_timer.isActive():
             self._flash(f"音乐库已更新：{count} 首歌曲")

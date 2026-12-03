@@ -12,6 +12,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import wave
 from pathlib import Path
 
@@ -66,6 +67,7 @@ from core.media_keys import (  # noqa: E402
 from core.metadata import Track, read_track  # noqa: E402
 from core.player import PlayMode, Player  # noqa: E402
 from core.single_instance import SingleInstance  # noqa: E402
+from ui.filter_panel import SongFilterPanel  # noqa: E402
 from ui.lyrics_view import LyricsView  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 from ui.models import SongModel, TrackFilterProxy  # noqa: E402
@@ -733,12 +735,14 @@ def main() -> int:
     audit_lib.playlists = []
     track_a = read_track(str(music_a / "a.wav"))
     track_b = read_track(str(music_b / "b.wav"))
+    scan_started = time.time()
     audit_lib.merge_tracks([track_a, track_b])
     audit_lib.favorites = {track_a.path, track_b.path}
     audit_lib.create_playlist("合集", [track_a.path, track_b.path])
 
-    audit_lib.apply_scan([track_a])     # 模拟「扫描时 b 刚拖进来，还没被扫到」
-    check(track_b.path in audit_lib.tracks, "回归：扫描外的现存曲目不被丢弃")
+    # 模拟「扫描开始后 b 刚被拖进来，本次结果里还没有它」
+    audit_lib.apply_scan([track_a], scan_started)
+    check(track_b.path in audit_lib.tracks, "回归：扫描期间新入库的曲目不被丢弃")
     check(
         track_b.path in audit_lib.playlists[0].tracks,
         "回归：列表条目不被误删",
@@ -755,6 +759,88 @@ def main() -> int:
     check(
         audit_lib.playlists[0].tracks == [track_b.path],
         "回归：播放列表里只剩 Music2 的歌",
+    )
+
+    # 6.7 连不上的目录（网络共享离线 / 移动盘没插）不能把里面的歌当成已删除
+    offline_lib = Library()
+    offline_lib.file = base / "offline" / "library.json"
+    offline_folder = str(base / "offline" / "NasMusic")   # 故意不创建，模拟离线
+    offline_lib.folders = [offline_folder]
+    offline_lib.extra_files = []
+    offline_track = Track(
+        path=os.path.join(offline_folder, "song.mp3"), title="离线歌曲",
+        artist="歌手", album="专辑", duration=100,
+    )
+    offline_lib.tracks = {offline_track.path: offline_track}
+    offline_result: list = []
+    offline_worker = ScanWorker(offline_lib.folders, [], offline_lib.known_snapshot())
+    offline_worker.finished_ok.connect(lambda tracks: offline_result.extend(tracks))
+    offline_worker.run()
+    offline_lib.apply_scan(offline_result, time.time())
+    check(
+        offline_track.path in offline_lib.tracks,
+        "回归：离线目录里的歌不会被扫描误删",
+    )
+    check(
+        offline_lib.folders == [offline_folder],
+        "回归：离线目录仍保留在文件夹列表里",
+    )
+
+    # 6.8 真正删掉的文件，在可达目录扫描后要移除
+    drop_root = base / "dropcase"
+    drop_root.mkdir(parents=True)
+    make_wav(drop_root / "keep.wav", 300, seconds=2)
+    make_wav(drop_root / "gone.wav", 320, seconds=2)
+    drop_lib = Library()
+    drop_lib.file = base / "dropcase" / "library.json"
+    drop_lib.folders = [str(drop_root)]
+    drop_lib.extra_files = []
+    drop_lib.tracks = {}
+    drop_lib.favorites = set()
+    drop_lib.playlists = []
+    first_scan = []
+    drop_worker = ScanWorker(drop_lib.folders, [], {})
+    drop_worker.finished_ok.connect(lambda tracks: first_scan.extend(tracks))
+    drop_worker.run()
+    drop_lib.apply_scan(first_scan, time.time())
+    check(len(drop_lib.tracks) == 2, f"回归：首次扫描入库 2 首（{len(drop_lib.tracks)}）")
+
+    (drop_root / "gone.wav").unlink()
+    rescan_started = time.time()
+    second_scan = []
+    drop_worker2 = ScanWorker(drop_lib.folders, [], drop_lib.known_snapshot())
+    drop_worker2.finished_ok.connect(lambda tracks: second_scan.extend(tracks))
+    drop_worker2.run()
+    drop_lib.apply_scan(second_scan, rescan_started)
+    gone_path = str(drop_root / "gone.wav")
+    check(len(drop_lib.tracks) == 1, f"回归：删掉的文件重新扫描后移除（剩 {len(drop_lib.tracks)} 首）")
+    check(gone_path not in drop_lib.tracks, "回归：被删的文件不在曲库里")
+
+    # 6.9 选择文件夹的对话框要记住上次位置（即使路径暂时不存在也不回退）
+    window.settings.setValue("ui/last_folder", str(base / "不存在的共享目录"))
+    check(
+        window._default_folder() == str(base / "不存在的共享目录"),
+        "回归：文件夹对话框沿用上次选择的位置",
+    )
+
+    # 6.10 音乐文件夹要落盘，重启后仍在
+    persist_file = base / "persist" / "library.json"
+    persist_file.parent.mkdir(parents=True)
+    persist_lib = Library()
+    persist_lib.file = persist_file
+    persist_folder = base / "persist" / "音乐"
+    persist_folder.mkdir(parents=True)
+    check(persist_lib.add_folder(str(persist_folder)), "回归：添加文件夹成功")
+    reloaded = Library()
+    reloaded.file = persist_file
+    reloaded.load()
+    check(
+        reloaded.folders == [str(persist_folder.resolve())],
+        f"回归：重启后文件夹仍在（{reloaded.folders}）",
+    )
+    check(
+        not persist_lib.add_folder(str(base / "persist" / "不存在的目录")),
+        "回归：不存在的文件夹不会被加入",
     )
 
     window.select_view(window.VIEW_ALL)
@@ -982,6 +1068,13 @@ def main() -> int:
     window.select_view(window.VIEW_ALL)
     wait(120)
     check(window.btn_filter.isVisibleTo(window), "回归：全部歌曲显示「筛选」按钮")
+    window._show_filter_panel()
+    wait(120)
+    check(
+        window.filter_panel.col_title.list.count() > 0,
+        "回归：打开筛选面板时才构建候选列表",
+    )
+    window.filter_panel.hide()
     window.filter_panel.set_tracks(window.library.all_tracks())
     first_title = window.filter_panel.col_title.list.item(0).text()
     expected = sum(1 for t in window.library.all_tracks() if t.title == first_title)
@@ -1003,6 +1096,46 @@ def main() -> int:
     window.filter_panel.btn_reset.click()
     wait(150)
     check(window.proxy.rowCount() == len(window.library.tracks), "回归：重置后恢复全部歌曲")
+
+    # 筛选条件跨重启记忆：语种 + 三组勾选
+    window.settings.remove("filter")
+    demo_panel = SongFilterPanel(window.settings)
+    demo_panel.set_tracks(scope_tracks)
+    demo_panel.lang_group.button(TrackFilterProxy.LANG_CHINESE).click()
+    wait(120)
+    artist_item = demo_panel.col_artist.list.item(0)
+    artist_name = artist_item.text()
+    artist_item.setCheckState(Qt.CheckState.Checked)
+    wait(120)
+    window.settings.sync()
+
+    restored_panel = SongFilterPanel(window.settings)
+    check(
+        restored_panel.language_label() == "中文",
+        f"回归：筛选语种被记住（{restored_panel.language_label()}）",
+    )
+    check(
+        restored_panel.col_artist.selected() == {artist_name},
+        f"回归：勾选的艺术家被记住（{restored_panel.col_artist.selected()}）",
+    )
+    restored_panel.set_tracks(scope_tracks)
+    wait(120)
+    states = {
+        restored_panel.col_artist.list.item(row).text():
+            restored_panel.col_artist.list.item(row).checkState()
+        for row in range(restored_panel.col_artist.list.count())
+    }
+    check(
+        states.get(artist_name) == Qt.CheckState.Checked,
+        "回归：重开后勾选框仍是选中状态",
+    )
+    restored_panel.reset()
+    window.settings.sync()
+    cleared_panel = SongFilterPanel(window.settings)
+    check(
+        cleared_panel.language_label() == "全部" and not cleared_panel.col_artist.selected(),
+        "回归：重置后不再恢复旧条件",
+    )
 
     # 7.9 手动滚动歌词后停手自动回中；纯文本歌词可滚动
     scroll_view = LyricsView()

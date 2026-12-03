@@ -1,6 +1,8 @@
 """全部歌曲的范围筛选面板：语种 + 标题 / 艺术家 / 专辑勾选。"""
 from __future__ import annotations
 
+import json
+
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -38,6 +40,7 @@ class _ValueColumn(QWidget):
         super().__init__(parent)
         self._checked: set[str] = set()
         self._building = False
+        self._values: tuple[str, ...] = ()
 
         card = QFrame(self)
         card.setObjectName("FilterCard")
@@ -92,8 +95,14 @@ class _ValueColumn(QWidget):
     def set_values(self, values) -> None:
         """重建候选值；已勾选但不存在的值自动丢弃。"""
         items = list(values)
+        signature = tuple(items)
+        if signature == self._values:
+            return
+        self._values = signature
         self._checked &= set(items)
         self._building = True
+        # 上千个候选项逐个 addItem 会触发大量重排，先冻结重绘。
+        self.list.setUpdatesEnabled(False)
         self.list.clear()
         for value in items:
             item = QListWidgetItem(value)
@@ -104,8 +113,25 @@ class _ValueColumn(QWidget):
             )
             item.setToolTip(value)
             self.list.addItem(item)
+        self.list.setUpdatesEnabled(True)
         self._building = False
         self._apply_text(self.search.text())
+        self._update_count()
+
+    def set_checked(self, values) -> None:
+        """从设置恢复已勾选项；列表还没建时只记状态，建好后同步勾选框。"""
+        self._checked = {str(value) for value in values if value}
+        if self.list.count():
+            self._building = True
+            for row in range(self.list.count()):
+                item = self.list.item(row)
+                state = (
+                    Qt.CheckState.Checked if item.text() in self._checked
+                    else Qt.CheckState.Unchecked
+                )
+                if item.checkState() != state:
+                    item.setCheckState(state)
+            self._building = False
         self._update_count()
 
     def selected(self) -> set[str]:
@@ -143,8 +169,11 @@ class _ValueColumn(QWidget):
         total = self.list.count()
         if not self._checked:
             self.count.setText("不限")
-        else:
+        elif total:
             self.count.setText(f"{len(self._checked)}/{total}")
+        else:
+            # 列表还没构建时先显示已勾数量，打开面板后会变成 N/总数
+            self.count.setText(f"{len(self._checked)} 项")
 
 
 class SongFilterPanel(QFrame):
@@ -152,19 +181,21 @@ class SongFilterPanel(QFrame):
 
     changed = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.setObjectName("FilterPanel")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setFixedSize(PANEL_WIDTH, PANEL_HEIGHT)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
+        self.settings = settings
         self._tracks: list = []
         self._language = LANG_ALL
         self._suppress = False
         self._anchor_rect = QRect()
 
         self._build()
+        self._restore()
 
     # ---------------------------------------------------------------- 界面
     def _build(self) -> None:
@@ -226,6 +257,55 @@ class SongFilterPanel(QFrame):
         self.lang_group.buttonClicked.connect(self._on_language_clicked)
         self.btn_reset.clicked.connect(self.reset)
 
+    # ---------------------------------------------------------------- 记忆
+    def _restore(self) -> None:
+        """从上次退出时保存的条件恢复：语种 + 三组勾选。"""
+        try:
+            language = int(self.settings.value("filter/language", LANG_ALL))
+        except (TypeError, ValueError):
+            language = LANG_ALL
+        if language not in (LANG_ALL, LANG_CHINESE, LANG_FOREIGN):
+            language = LANG_ALL
+        self._language = language
+        button = self.lang_group.button(language)
+        if button is not None:
+            button.setChecked(True)
+        self.col_title.set_checked(self._load_values("filter/titles"))
+        self.col_artist.set_checked(self._load_values("filter/artists"))
+        self.col_album.set_checked(self._load_values("filter/albums"))
+
+    def _save_state(self) -> None:
+        self.settings.setValue("filter/language", self._language)
+        self.settings.setValue("filter/titles", self._dump_values(self.col_title.selected()))
+        self.settings.setValue("filter/artists", self._dump_values(self.col_artist.selected()))
+        self.settings.setValue("filter/albums", self._dump_values(self.col_album.selected()))
+
+    def _notify(self) -> None:
+        """条件变了：先落盘，再通知主窗口重新过滤。"""
+        if self._suppress:
+            return
+        self._save_state()
+        self.changed.emit()
+
+    def _load_values(self, key: str) -> set[str]:
+        raw = self.settings.value(key, "")
+        if isinstance(raw, (list, tuple)):
+            return {str(value) for value in raw if value}
+        text = str(raw or "").strip()
+        if not text:
+            return set()
+        try:
+            data = json.loads(text)
+        except (TypeError, ValueError):
+            return {text}
+        if isinstance(data, list):
+            return {str(value) for value in data if value}
+        return {text}
+
+    @staticmethod
+    def _dump_values(values) -> str:
+        return json.dumps(sorted(values), ensure_ascii=False)
+
     # ---------------------------------------------------------------- 数据
     def set_tracks(self, tracks) -> None:
         """由主窗口在入库 / 打开面板时传入全库曲目。"""
@@ -235,7 +315,11 @@ class SongFilterPanel(QFrame):
             return
         self._signature = signature
         self._tracks = tracks
+        before = self.selection()
         self._rebuild_columns()
+        # 上次记住的歌/歌手/专辑可能已经被移出曲库，剪掉后要重新落盘并刷新列表
+        if self.selection() != before:
+            self._notify()
 
     def _pool(self) -> list:
         tracks = self._tracks
@@ -287,18 +371,16 @@ class SongFilterPanel(QFrame):
         self.col_album.clear_checks()
         self._suppress = False
         self._rebuild_columns()
-        self.changed.emit()
+        self._notify()
 
     # ---------------------------------------------------------------- 交互
     def _on_language_clicked(self, button) -> None:
         self._language = self.lang_group.id(button)
         self._rebuild_columns()
-        if not self._suppress:
-            self.changed.emit()
+        self._notify()
 
     def _on_column_changed(self) -> None:
-        if not self._suppress:
-            self.changed.emit()
+        self._notify()
 
     def popup_at(self, anchor: QWidget) -> None:
         """贴在筛选按钮下方展开；作为主窗口子控件，输入框才能正常用中文输入法。"""

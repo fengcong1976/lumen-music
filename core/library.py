@@ -189,8 +189,14 @@ class Library(QObject):
     def known_snapshot(self) -> dict[str, dict]:
         return {path: track.to_dict() for path, track in self.tracks.items()}
 
-    def apply_scan(self, scanned: list[Track]) -> int:
-        """用一次扫描结果替换曲库；保留首次入库时间。"""
+    def apply_scan(self, scanned: list[Track], since: float | None = None) -> int:
+        """用一次扫描结果替换曲库；保留首次入库时间。
+
+        since 是本次扫描的开始时间：扫描期间新拖进来的文件不在结果里，
+        但它们的入库时间晚于 since，要原样留下。以前这里对每条旧记录都
+        stat 一次文件是否存在，放在网络盘上会把界面卡住几十秒，已经去掉
+        （文件是否还在由扫描结果本身决定，扫不到的目录由扫描线程补回缓存条目）。
+        """
         previous = self.tracks
         merged: dict[str, Track] = {}
         now = time.time()
@@ -198,12 +204,10 @@ class Library(QObject):
             old = previous.get(track.path)
             track.added = (old.added if old and old.added else now)
             merged[track.path] = track
-        # 扫描进行中新拖入的文件不在本次结果里，但文件仍在硬盘上：
-        # 这些条目要原样留在曲库里（下一次扫描会把它们补全），
-        # 否则刚建的播放列表会在扫描结束时短暂变空。
-        keep = [p for p in previous if p not in merged and os.path.isfile(p)]
-        for path in keep:
-            merged[path] = previous[path]
+        if since is not None:
+            for path, track in previous.items():
+                if path not in merged and track.added >= since:
+                    merged[path] = track
         self.tracks = merged
         # 清掉真的已不存在的收藏 / 列表条目。
         self.favorites = {p for p in self.favorites if p in merged}
@@ -461,9 +465,15 @@ class ScanWorker(QThread):
     def request_stop(self) -> None:
         self._stop = True
 
-    def _collect(self) -> list[str]:
+    def _collect(self) -> tuple[list[str], list[str]]:
+        """返回（音频文件列表, 这次没能扫到的目录）。
+
+        后者的典型场景：网络共享暂时连不上、U 盘没插、目录被临时占锁。
+        这些目录下的旧条目必须原样保留，不能当成「文件已删除」清掉。
+        """
         files: list[str] = []
         seen: set[str] = set()
+        unreachable: list[str] = []
 
         def push(path: str) -> None:
             key = os.path.normcase(path)
@@ -471,10 +481,17 @@ class ScanWorker(QThread):
                 seen.add(key)
                 files.append(path)
 
+        def on_error(exc: OSError) -> None:
+            if getattr(exc, "filename", None):
+                unreachable.append(str(exc.filename))
+
         for folder in self._folders:
-            if self._stop or not os.path.isdir(folder):
+            if self._stop:
+                break
+            if not os.path.isdir(folder):
+                unreachable.append(folder)
                 continue
-            for root, dirs, names in os.walk(folder):
+            for root, dirs, names in os.walk(folder, onerror=on_error):
                 dirs[:] = [d for d in dirs if not d.startswith(".")]
                 for name in names:
                     if is_audio(name):
@@ -484,10 +501,24 @@ class ScanWorker(QThread):
         for path in self._extra_files:
             if os.path.isfile(path):
                 push(path)
-        return files
+        return files, unreachable
+
+    def _carry_over(self, result: list[Track], unreachable: list[str]) -> None:
+        """把不可达目录下的缓存条目补回结果，避免误删。"""
+        if not unreachable:
+            return
+        known_paths = {track.path for track in result}
+        for path, data in self._known.items():
+            if path in known_paths:
+                continue
+            if any(path_within(path, folder) for folder in unreachable):
+                try:
+                    result.append(Track.from_dict(data))
+                except Exception:
+                    continue
 
     def run(self) -> None:
-        files = self._collect()
+        files, unreachable = self._collect()
         total = len(files)
         self.found.emit(total)
         result: list[Track] = []
@@ -500,11 +531,21 @@ class ScanWorker(QThread):
                 try:
                     track = read_track(path)
                 except Exception:
+                    # 标签读不出来（文件损坏 / 网络抖动）时用上次的缓存顶上，
+                    # 不要因为一次读取失败就把歌从曲库里删掉。
+                    cached = self._known.get(path)
                     track = None
+                    if cached:
+                        try:
+                            track = Track.from_dict(cached)
+                        except Exception:
+                            track = None
             if track is not None:
                 result.append(track)
             if index % 20 == 0 or index == total - 1:
                 self.progress.emit(index + 1, total, os.path.basename(path))
+
+        self._carry_over(result, unreachable)
 
         # 被要求停止时结果是不完整的，绝不能拿去替换曲库（否则会误删条目）。
         if not self._stop:
